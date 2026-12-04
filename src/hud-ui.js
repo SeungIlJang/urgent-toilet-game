@@ -25,9 +25,11 @@ function actionCard(g,x,y,ready,color,alpha,up){
  * 영역 아래로 남는 빈 공간을 쓴다. 그 공간이 없는 16:9·태블릿(CANVAS_H=960)에서는 두 줄이
  * 통째로 위로 밀려 올라와, 잘려 안 보이는 칸이 생기지 않는다.
  * 반환값은 main.js 의 탭 판정이 그대로 쓰므로, 그림과 입력이 따로 놀 수 없다.
+ * usableH 는 캔버스 높이에서 하단 배너 자리(BANNER_RESERVE)를 뺀 값이다 — 광고가 없으면 캔버스
+ * 높이 그대로다. 아랫줄이 배너 위에서 멈추므로 칸을 누르다 광고를 누르는 일이 없다.
  */
-export function slotRects(W,CANVAS_H){
- const GAP=8, row2=Math.min(CANVAS_H-10-CARD_H, 840+GAP+CARD_H), row1=Math.min(840, row2-GAP-CARD_H);
+export function slotRects(W,usableH){
+ const GAP=8, row2=Math.min(usableH-10-CARD_H, 840+GAP+CARD_H), row1=Math.min(840, row2-GAP-CARD_H);
  return [[62,row1],[W-62,row1],[62,row2],[W-62,row2]].map(([x,y])=>({x,y}));
 }
 // 연속 처치 뱃지의 단계. 테마 하늘색이 밝은 하늘부터 거의 검정까지 바뀌는데 예전의 흰 반투명
@@ -44,7 +46,7 @@ function pin(s,o){
  if(!o||!s.hudCamera)return;o.cameraFilter|=s.cameras.main.id;o.cameraFilter&=~s.hudCamera.id;
  if(o.list)for(const child of o.list)pin(s,child);
 }
-export function createHudMethods({W,H,BASE_LINE,MISSIONS,BAND,CANVAS_H,ITEM_MAX,itemUpCost,repairBuyCost}){
+export function createHudMethods({W,H,BASE_LINE,MISSIONS,BAND,CANVAS_H,SLOT_RECTS,ITEM_MAX,itemUpCost,repairBuyCost}){
  return {
  createHud(){
   this.hudCamera=null;
@@ -83,7 +85,8 @@ export function createHudMethods({W,H,BASE_LINE,MISSIONS,BAND,CANVAS_H,ITEM_MAX,
   this.comboBox.add([this.comboBadge,this.comboText]);
   // 액션 칸 4개. 어떤 칸에 무엇이 들어가는지는 판마다 달라지므로(main.js pickSlots),
   // 여기서는 빈 칸 네 개만 만들어 두고 내용은 updateActionHud 가 채운다.
-  this.slotUi=slotRects(W,CANVAS_H).map(({x,y})=>({
+  // 자리는 main.js 가 만든 한 벌(SLOT_RECTS)을 그대로 쓴다 — 탭 판정이 보는 것과 같은 값이다.
+  this.slotUi=SLOT_RECTS.map(({x,y})=>({
    x,y,
    btn:this.add.graphics().setDepth(15),
    icon:label(this,x,y+32,'',26,INK,.5),
