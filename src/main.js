@@ -17,13 +17,14 @@ const USE_TEST_ADS = import.meta.env.VITE_REAL_ADS !== '1';
 // 빌드 산출물이 어느 모드로 굳었는지 확인용. scripts/sync-www.mjs 가 이 문자열을 검사한다.
 const AD_MODE = USE_TEST_ADS ? 'ad-mode:test' : 'ad-mode:real';
 if (typeof window !== 'undefined') window.__AD_MODE__ = AD_MODE;
-// ⚠️ 광고 전면 중단 (2026-11-03 ~ 2026-12-02 AdMob 계정 정지)
-// 무효 트래픽으로 정지됐고 기간 중 추가 위반이면 영구 정지라 광고 요청 자체를 끊는다.
-// initAdMob 만 막으면 admobReady 가 false 로 남아 배너·전면·리워드가 전부 AdMob 을 타지 않고,
-// 리워드는 showAdFallback 이 받아 보상이 그대로 지급된다.
-// 12/2 이후 되살리려면 true 로 바꾸고, 빌드한 dist/index.html 을 games 레포의 toilet.html 로
-// 복사해야 한다. 앱은 OTA(games/toilet.html)를 우선 로드하므로 AAB 만 새로 올려도 반영되지 않는다.
-const ADS_ENABLED = false;
+// 광고 스위치. 2026-11-03 ~ 12-02 AdMob 계정 정지 기간에는 false 로 끊어 뒀다가 12-04 에 되살렸다.
+// false 로 두면 initAdMob 이 admobReady=false 만 남기고 끝나서 배너·전면·리워드가 전부 AdMob 을
+// 타지 않고, 리워드는 showAdFallback 이 받아 보상이 그대로 지급된다(=광고 없이 보상만 나간다).
+// 상수라 번들러가 initAdMob 본문을 통째로 지운다 — 껐는지 켰는지는 빌드 산출물에
+// 'initializeForTesting' 이 있는지로 확인할 수 있다.
+// 끄고 켜는 건 OTA 로만 반영된다. 앱이 games/toilet.html 을 우선 로드하므로 AAB 만 올려선 안 바뀐다.
+// ⚠️ 무효 트래픽으로 정지됐던 계정이다. 추가 위반이면 영구 정지라 직접 광고를 누르지 말 것.
+const ADS_ENABLED = true;
 const ADMOB_REWARD_ID = 'ca-app-pub-9017259597860535/5418809176';
 const ADMOB_TEST_REWARD_ID = 'ca-app-pub-3940256099942544/5224354917';
 // 전면광고(게임오버 다시도전 3회당 1번).
