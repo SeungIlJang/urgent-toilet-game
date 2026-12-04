@@ -30,7 +30,8 @@ const ADMOB_TEST_REWARD_ID = 'ca-app-pub-3940256099942544/5224354917';
 // 전면광고(게임오버 다시도전 3회당 1번).
 const ADMOB_INTER_ID = 'ca-app-pub-9017259597860535/6246963624';
 const ADMOB_TEST_INTER_ID = 'ca-app-pub-3940256099942544/1033173712';
-// 하단 배너. 시작·게임오버 화면에서만 띄우고 플레이 중에는 내린다(하단 조작 버튼을 가리므로).
+// 하단 배너. 플레이 중과 게임오버 화면에서 띄우고, 첫 화면(타이틀)에서는 내린다.
+// 플레이 중에 띄우는 대신 캔버스 아래를 BANNER_RESERVE 만큼 비워 조작 버튼을 피한다.
 const ADMOB_BANNER_ID = 'ca-app-pub-9017259597860535/3698103162';
 const ADMOB_TEST_BANNER_ID = 'ca-app-pub-3940256099942544/6300978111';
 import { RunDiagnostics } from './run-diagnostics.js';
@@ -55,8 +56,22 @@ const SCREEN_RATIO = (globalThis.innerHeight || H) / (globalThis.innerWidth || W
 const CANVAS_H = Math.round(Math.min(Math.max(W * SCREEN_RATIO, H), 1280));
 // 남는 세로 공간의 55% 를 위(HUD)에, 나머지는 아래(제스처바)에 준다.
 const BAND = Math.round(Math.min((CANVAS_H - H) * 0.55, 240));
+/* 플레이 중에 하단 배너를 띄우므로, 배너가 덮는 만큼 캔버스 맨 아래를 비워 둔다. 아랫줄 아이템
+   칸은 화면 바닥에서 10px 위까지 내려와 있어서, 비워 두지 않으면 두 칸이 배너에 가려지고 그
+   칸을 누르면 광고가 눌린다 — 무효 트래픽으로 정지됐던 계정이라 그것만은 막아야 한다.
+   (@capacitor-community/admob 의 배너는 CoordinatorLayout 에 덧얹는 방식이라 웹뷰를 줄여 주지
+   않는다. BannerExecutor.java 확인.)
+   배너 높이는 dp 라 캔버스 좌표로 환산해야 한다. FIT 배율(화면 px / 캔버스 px)로 나누면 되고,
+   앵커드 적응형 배너는 폰 50~60dp·태블릿 90dp 라 넉넉한 쪽으로 잡고 8px 을 더 둔다.
+   광고가 없는 웹·개발 빌드에서는 0 이므로 예전 레이아웃이 그대로 유지된다. */
+const BANNER_RESERVE = (() => {
+  if (!(ADS_ENABLED && Capacitor.isNativePlatform())) return 0;
+  const vw = globalThis.innerWidth || W, vh = globalThis.innerHeight || CANVAS_H;
+  const fit = Math.min(vw / W, vh / CANVAS_H) || 1;
+  return Math.round((vw >= 600 ? 90 : 60) / fit) + 8;
+})();
 // 액션 칸 4개의 자리(캔버스 좌표). HUD 가 그리는 것과 탭 판정이 같은 값을 보게 한 벌만 만든다.
-const SLOT_RECTS = slotRects(W, CANVAS_H);
+const SLOT_RECTS = slotRects(W, CANVAS_H - BANNER_RESERVE);
 // 버전은 package.json 하나만 고치면 되도록 vite define(__APP_VERSION__)으로 주입한다.
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 const load = () => { try { return JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); } catch { return {}; } };
@@ -503,7 +518,7 @@ class GameScene extends Phaser.Scene {
     this.time.delayedCall(1150,()=>{if(this.state==='intermission')this.startWave()})}
   // ---------- flow ----------
   startGame(){if(this.state==='over')return this.scene.restart({autoStart:true});this.beginPlay()}
-  beginPlay(){this.setHudVisible(true);this.hideBannerAd();this.shopOverlay?.destroy();this.shopOverlay=null;this.charOverlay?.destroy();this.charOverlay=null;this.lbOverlay?.destroy();this.lbOverlay=null;this.weaponOverlay?.destroy();this.weaponOverlay=null;this.overlay?.destroy();this.overlay=null;this.diagnostics.start();this.diagnosticTick||=this.time.addEvent({delay:100,loop:true,callback:()=>this.diagnostics.sample(this.wave,this.state==='playing'?'playing':this.state,false,this.score+this.kills*0.001+0.001)});this.settings.seenTutorial=true;this.persistSettings();this.pickSlots();this.startWave()}
+  beginPlay(){this.setHudVisible(true);this.showBannerAd();this.shopOverlay?.destroy();this.shopOverlay=null;this.charOverlay?.destroy();this.charOverlay=null;this.lbOverlay?.destroy();this.lbOverlay=null;this.weaponOverlay?.destroy();this.weaponOverlay=null;this.overlay?.destroy();this.overlay=null;this.diagnostics.start();this.diagnosticTick||=this.time.addEvent({delay:100,loop:true,callback:()=>this.diagnostics.sample(this.wave,this.state==='playing'?'playing':this.state,false,this.score+this.kills*0.001+0.001)});this.settings.seenTutorial=true;this.persistSettings();this.pickSlots();this.startWave()}
   /* 네 칸을 채운다. 물폭탄은 반드시 한 칸 차지하고, 나머지 세 칸은 특수 아이템 4종 중 3종을
      뽑아 넣는다. 칸 순서까지 섞어서 어느 자리에 무엇이 오는지 판마다 달라진다. */
   pickSlots(){const picked=Phaser.Utils.Array.Shuffle(SPECIALS.slice()).slice(0,3);
@@ -572,12 +587,18 @@ class GameScene extends Phaser.Scene {
   commitGameOver(){if(this.state==='over')return;this.state='over';this.setHudVisible(false);this.showBannerAd();this.clearBanners();for(const b of this.bolts)b.destroy();this.bolts=[];for(const e of this.enemies){e.bar?.destroy();e.barBg?.destroy()}this.showEnd()}
   declineRevive(){this.reviveTimer?.remove();this.reviveTimer=null;this.reviveOverlay?.destroy();this.reviveOverlay=null;this.commitGameOver()}
   watchAdRevive(){if(this.state!=='dying')return;this.reviveTimer?.remove();this.reviveTimer=null;this.reviveOverlay?.destroy();this.reviveOverlay=null;this.showAd(()=>this.doRevive(),()=>{this.commitGameOver();this.banner(t('광고를 끝까지 봐야 부활돼요'),'#ffd24a',170)})}
-  async initAdMob(){this.admobReady=false;if(!ADS_ENABLED)return;try{if(Capacitor.isNativePlatform()){await AdMob.initialize({initializeForTesting:USE_TEST_ADS});this.admobReady=true;if(this.state==='ready')this.showBannerAd()}}catch(e){this.admobReady=false}}
+  async initAdMob(){this.admobReady=false;if(!ADS_ENABLED)return;try{if(Capacitor.isNativePlatform()){await AdMob.initialize({initializeForTesting:USE_TEST_ADS});this.admobReady=true;if(this.state!=='ready')this.showBannerAd()}}catch(e){this.admobReady=false}}
   // 제스처 바(홈 인디케이터) 높이. index.html 의 viewport-fit=cover 가 있어야 값이 잡힌다.
   // 이걸 margin 으로 넘기지 않으면 배너가 제스처 바와 겹친다.
   bottomInset(){try{const p=document.createElement('div');p.style.cssText='position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none';document.body.appendChild(p);const h=Math.round(p.getBoundingClientRect().height);p.remove();return h}catch(e){return 0}}
-  // 배너는 시작·게임오버 화면에서만. 플레이 중에는 하단 폭탄/아이템 버튼(y>848)을 가리므로 내린다.
-  async showBannerAd(){if(!(this.admobReady&&Capacitor.isNativePlatform())||this.bannerShown)return;const adId=USE_TEST_ADS?ADMOB_TEST_BANNER_ID:ADMOB_BANNER_ID;if(!adId)return;this.bannerShown=true;try{await AdMob.showBanner({adId,adSize:BannerAdSize.ADAPTIVE_BANNER,position:BannerAdPosition.BOTTOM_CENTER,margin:this.bottomInset()})}catch(e){this.bannerShown=false}}
+  /* 배너는 플레이 중과 게임오버 화면에서 띄우고 첫 화면에서는 내린다. 아랫줄 아이템 칸은
+     BANNER_RESERVE 만큼 위로 올라가 있어 배너에 가려지지 않는다.
+     ⚠️ 두 번째부터는 showBanner 가 아니라 resumeBanner 를 써야 한다. 플러그인의 hideBanner 는
+     배너 뷰를 GONE 으로 만들고, 그 뒤 showBanner 는 AdView 가 이미 있으면 광고만 다시
+     받고(updateExistingAdView) 끝나서 VISIBLE 로 되돌리지 않는다 — 게다가 그 경로는 call 을
+     resolve 하지 않아 await 가 영원히 안 풀린다. VISIBLE 로 돌리는 건 resumeBanner 뿐이다.
+     (node_modules/@capacitor-community/admob .../banner/BannerExecutor.java 확인) */
+  async showBannerAd(){if(!(this.admobReady&&Capacitor.isNativePlatform())||this.bannerShown)return;const adId=USE_TEST_ADS?ADMOB_TEST_BANNER_ID:ADMOB_BANNER_ID;if(!adId)return;this.bannerShown=true;try{if(this.bannerCreated){await AdMob.resumeBanner()}else{await AdMob.showBanner({adId,adSize:BannerAdSize.ADAPTIVE_BANNER,position:BannerAdPosition.BOTTOM_CENTER,margin:this.bottomInset()});this.bannerCreated=true}}catch(e){this.bannerShown=false}}
   async hideBannerAd(){if(!this.bannerShown)return;this.bannerShown=false;try{await AdMob.hideBanner()}catch(e){}}
   // 전면광고: 네이티브에서만, 실패 시 조용히 넘어감. 게임오버 "다시 도전" 3회당 1번.
   async showInterstitial(){if(!(this.admobReady&&Capacitor.isNativePlatform()))return;const adId=USE_TEST_ADS?ADMOB_TEST_INTER_ID:ADMOB_INTER_ID;if(!adId)return;try{await AdMob.prepareInterstitial({adId});await AdMob.showInterstitial()}catch(e){}}
@@ -666,5 +687,5 @@ class GameScene extends Phaser.Scene {
 }
 
 Object.assign(GameScene.prototype, createScreenMethods({LOOKS,WEAPONS,MISSIONS,UPGRADES,RARITY,JOBS1,JOBS2,WEP_MAX,APP_VERSION,upgCost,wepUpCost,gemPayout,save,SAVE_KEY}));
-Object.assign(GameScene.prototype, createHudMethods({W,H,BASE_LINE,MISSIONS,BAND,CANVAS_H,ITEM_MAX,itemUpCost,repairBuyCost}));
+Object.assign(GameScene.prototype, createHudMethods({W,H,BASE_LINE,MISSIONS,BAND,CANVAS_H,SLOT_RECTS,ITEM_MAX,itemUpCost,repairBuyCost}));
 const __GAME=new Phaser.Game({type:Phaser.AUTO,parent:'game',width:W,height:CANVAS_H,backgroundColor:'#a9e8f3',disableVisibilityChange:true,render:{antialias:true,powerPreference:'low-power',batchSize:2048},fps:{target:60,min:30},scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH},scene:GameScene});if(typeof window!=='undefined')window.__game=__GAME;

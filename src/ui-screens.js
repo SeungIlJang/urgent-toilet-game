@@ -39,7 +39,8 @@ export function createScreenMethods(E){
  const {LOOKS,WEAPONS,MISSIONS,UPGRADES,RARITY,JOBS1,JOBS2,WEP_MAX,APP_VERSION,upgCost,wepUpCost,gemPayout,save,SAVE_KEY}=E;
  return {
   showStart(){
-    this.setHudVisible(false);this.showBannerAd();close(this,'overlay');const ci=this.dailyCheckIn();
+    // 첫 화면에는 배너를 띄우지 않는다. 플레이 중(beginPlay)과 게임오버에서만 띄운다.
+    this.setHudVisible(false);this.hideBannerAd();close(this,'overlay');const ci=this.dailyCheckIn();
     const c=this.overlay=screen(this,20);
     text(this,c,120,43,t('말랑뽀짝 디펜스'),13,C.muted,{letterSpacing:2});
     card(this,c,440,43,144,40,0xffffff);text(this,c,440,43,`💎 ${this.settings.gems}`,17);
