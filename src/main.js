@@ -79,11 +79,31 @@ const SCREEN_RATIO = (globalThis.innerHeight || H) / (globalThis.innerWidth || W
 const CANVAS_H = Math.round(Math.min(Math.max(W * SCREEN_RATIO, H), 1280));
 // 남는 세로 공간의 55% 를 위(HUD)에, 나머지는 아래(제스처바)에 준다.
 const BAND = Math.round(Math.min((CANVAS_H - H) * 0.55, 240));
+// 액션 칸 아랫줄과 화면 바닥 사이에 비워 둘 높이(캔버스 px).
+// 칸은 화면 맨 아래까지 내려오는데, 안드로이드 15+ 에서는 웹뷰가 내비게이션 바 밑까지 깔린다.
+//  · 웹뷰가 바 높이를 알려 주면(env(safe-area-inset-bottom) > 0) style.css 의 body padding 이 이미
+//    캔버스를 바 위로 올려 놓았다 → 여백만 둔다.
+//  · 웹뷰가 화면 전체를 쓰는데 높이를 못 알려 주면(구형 WebView) 바가 캔버스를 덮고 있다.
+//    제스처 바(24dp)인지 3버튼(48dp)인지 알 길이 없으므로 큰 쪽에 맞춘다 — 강화 버튼이 내비게이션
+//    버튼 밑에 깔리는 것보다 바닥이 조금 남는 편이 낫다.
+//  · 그 밖(브라우저, 엣지투엣지가 아닌 구형 안드로이드)은 화면 끝이 곧 캔버스 끝이다.
+const slotSafeBottom = () => {
+  const MARGIN = 10, NAV_BAR_DP = 48;
+  try {
+    const vw = globalThis.innerWidth || W, vh = globalThis.innerHeight || H, sh = globalThis.screen?.height || 0;
+    const barOverCanvas = bottomInset() === 0 && sh > 0 && sh - vh < 20;
+    const cssPerPx = Math.min(vw / W, vh / CANVAS_H);   // FIT 배율: 캔버스 1px 이 화면에서 몇 px 인가
+    return MARGIN + (barOverCanvas ? Math.round(NAV_BAR_DP / cssPerPx) : 0);
+  } catch { return MARGIN; }
+};
 // 액션 칸 4개의 자리(캔버스 좌표). HUD 가 그리는 것과 탭 판정이 같은 값을 보게 한 벌만 만든다.
-// 아랫줄은 화면 바닥에서 10px 위까지 내려온다 — 플레이 중에 하단 배너를 띄우면 그 칸이 가려지고
-// 누를 때 광고가 눌린다(배너는 웹뷰를 줄여 주지 않고 위에 덧얹힌다). 플레이 중 배너를 다시
-// 넣으려면 배너 높이만큼 이 높이에서 빼야 한다(2026-12-04 에 그렇게 했다가 12-07 에 배너째 뺐다).
-const SLOT_RECTS = slotRects(W, CANVAS_H);
+// 플레이 중에 하단 배너를 다시 띄우려면 배너 높이를 slotSafeBottom 에 더해야 한다 — 배너는 웹뷰를
+// 줄여 주지 않고 위에 덧얹혀서, 칸이 가려지면 누를 때 광고가 눌린다(2026-12-07 에 배너째 뺐다).
+const SLOT_RECTS = slotRects(W, CANVAS_H, slotSafeBottom());
+// 안전 영역 값은 웹뷰가 막 떴을 때는 0 으로 잡힐 수 있다(그러면 위 판단이 '바가 캔버스를 덮는다' 로
+// 기울어 칸이 필요 이상 올라간다). 장면을 만들 때마다(= 판마다) 다시 재서 같은 배열에 덮어쓴다 —
+// hud-ui.js 의 그림과 여기 탭 판정이 이 배열 하나를 같이 본다.
+const refreshSlotRects = () => { slotRects(W, CANVAS_H, slotSafeBottom()).forEach((r, i) => { SLOT_RECTS[i] = r; }); };
 // 버전은 package.json 하나만 고치면 되도록 vite define(__APP_VERSION__)으로 주입한다.
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 const load = () => { try { return JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); } catch { return {}; } };
@@ -263,7 +283,7 @@ class GameScene extends Phaser.Scene {
     this.adBlocker=null;this.attendOverlay=null;
     // 곧바로 새 판이 시작될 참이면 첫 화면은 보이지 않는다. 출석 팝업 같은 건 띄우지 말아야 한다.
     this._autoStarting=!!data.autoStart;
-    this.createWorld();this.createHero();this.createHud();this.createInput();this.showStart();this.initAdMob();
+    this.createWorld();this.createHero();refreshSlotRects();this.createHud();this.createInput();this.showStart();this.initAdMob();
     this._autoStarting=false;
     this.diagnostics=new RunDiagnostics();window.__URGENT_DIAGNOSTICS__=this.diagnostics.report;
     this.onRuntimeError=e=>this.diagnostics.error(e?.error||e?.reason||e);
@@ -431,6 +451,8 @@ class GameScene extends Phaser.Scene {
       const th=THEMES[Phaser.Math.Clamp(Math.floor((this.wave-1)/3),0,THEMES.length-1)];
       this.bandFill?.setFillStyle(frame??th.sky);
       this.padFill?.setFillStyle(frame??th.ground);
+      // 바닥 무늬는 플레이 화면에서만. 다른 화면에서는 여백이 그 화면 배경색이어야 한다.
+      this.padShade?.setVisible(!onScreen);this.padTiles?.setVisible(!onScreen);
     }}
   rebuildArsenal(){const owned=this.settings.weaponsOwned||['basic'];let id=this.settings.weapon;if(!owned.includes(id))id=owned[0]||'basic';this.settings.weapon=id;const prev=(this.arsenal&&this.arsenal[0]&&this.arsenal[0].wp.id===id)?this.arsenal[0]:null,wp=WEAPONS.find(w=>w.id===id)||WEAPONS[0],lv=this.settings.weaponLevels[id]||0;this.arsenal=[{wp,lv,dmgMul:wp.dmg*(1+lv*0.10),bolts:wp.bolts+(id==='shotgun'?Math.floor(lv/3):0),pierce:wp.pierce+(id==='laser'?Math.floor(lv/2):0),miniR:72+(id==='grenade'?lv*10:0),fireFactor:wp.fire*((id==='basic'||id==='rapid')?(1-lv*0.04):1),lvlFireMul:prev?prev.lvlFireMul:1,lastFire:prev?prev.lastFire:0}];this.buildWeaponHud()}
   // ADS.touch(): 게임이 터치를 받았다 = 전체 화면 광고가 떠 있지 않다. 닫힘 신호를 놓쳤을 때의 복구용(src/ads.js).
@@ -715,7 +737,7 @@ class GameScene extends Phaser.Scene {
     // hero always faces & aims at the nearest enemy (turret points at it), idle bob otherwise
     if(this.hero){const tgt=this.state==='playing'?this.nearestEnemy():null;if(tgt){this.hero.setFlipX(tgt.x<this.heroX);this.turret.setRotation(Phaser.Math.Angle.Between(this.heroX,BASE_LINE-22,tgt.x,tgt.y)+Math.PI/2)}else{this.hero.setFlipX(false);this.turret.setRotation(0)}this.hero.y=BASE_LINE-6+Math.sin(this.time.now/260)*1.5}
     if(this.auraOn){this.aura.setPosition(this.heroX,this.hero.y-24).setScale(1+Math.sin(this.time.now/120)*(this.auraBig?.18:.1)).setAlpha(.22+Math.abs(Math.sin(this.time.now/150))*.3);}
-    if(this.wallTiles){this.wallTiles.tilePositionY-=6*dt;this.floorTiles.tilePositionX+=8*dt}
+    if(this.wallTiles){this.wallTiles.tilePositionY-=6*dt;this.floorTiles.tilePositionX+=8*dt;if(this.padTiles)this.padTiles.tilePositionX=this.floorTiles.tilePositionX}
     if(this.state!=='playing'){this.warnText?.setVisible(false);return}
     if(this.streak>0&&this.time.now-this.streakAt>2400)this.streak=0;
     const baseFire=Math.max(70,520-this.upg.rate*70-(this.perkRate?85:0)-(this.perkRate2?190:0));for(const a of this.arsenal){const fm=Math.max(40,Math.round(baseFire*a.fireFactor*a.lvlFireMul*this.jobFireMul*(this.runFire||1)));if(this.time.now-a.lastFire>=fm){a.lastFire=this.time.now;this.fireWeapon(a)}}

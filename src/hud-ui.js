@@ -21,15 +21,23 @@ function actionCard(g,x,y,ready,color,alpha,up){
  g.lineStyle(1.5,edge,.9);g.strokeRoundedRect(x-UP_W/2,y+UP_DY,UP_W,UP_H,UP_H/2);
 }
 /**
- * 액션 칸 4개(2x2)의 캔버스 좌표. 아랫줄은 화면 맨 아래에 붙여, 세로가 긴 기기에서 플레이
- * 영역 아래로 남는 빈 공간을 쓴다. 그 공간이 없는 16:9·태블릿(CANVAS_H=960)에서는 두 줄이
- * 통째로 위로 밀려 올라와, 잘려 안 보이는 칸이 생기지 않는다.
+ * 액션 칸 4개(2x2)의 캔버스 좌표. 아랫줄은 화면 맨 아래(에서 safeBottom 만큼 위)에 붙여, 세로가 긴
+ * 기기에서 플레이 영역 아래로 남는 공간을 칸이 채운다. 덕분에 칸이 기지선 위쪽 길목을 덜 가린다.
+ * 그 공간이 없는 16:9·태블릿(CANVAS_H=960)에서는 두 줄이 통째로 위로 밀려 올라와, 잘려 안 보이는
+ * 칸이 생기지 않는다.
  * 반환값은 main.js 의 탭 판정이 그대로 쓰므로, 그림과 입력이 따로 놀 수 없다.
- * usableH 는 칸이 쓸 수 있는 높이다. 지금은 캔버스 높이 그대로 넘긴다. 플레이 중에 하단 배너를
- * 띄우게 되면 배너 높이를 빼서 넘겨야 아랫줄이 배너 위에서 멈춘다.
+ *
+ * safeBottom: 화면 바닥에서 아랫줄 밑변까지 비워 둘 높이(캔버스 px). 시스템 내비게이션 바가 캔버스를
+ * 덮는 기기에서는 그 높이가 들어온다(main.js slotSafeBottom). 플레이 중에 하단 배너를 다시 띄우게
+ * 되면 배너 높이도 여기에 더해야 한다 — 칸이 배너에 가려지면 누를 때 광고가 눌린다.
  */
-export function slotRects(W,usableH){
- const GAP=8, row2=Math.min(usableH-10-CARD_H, 840+GAP+CARD_H), row1=Math.min(840, row2-GAP-CARD_H);
+export function slotRects(W,canvasH,safeBottom=10){
+ const GAP=8;
+ // 2026-12-07 까지는 아랫줄을 954(플레이 영역 바닥 근처)에 묶어 두어, 긴 화면에서는 칸 아래로
+ // 100px 넘는 빈 띠가 남았다(플레이 중 배너가 앉던 자리). 이제 그 띠까지 내려간다.
+ // 다만 safeBottom 이 커서 예전 자리보다 위로 올라가게 되면 예전 자리를 그대로 쓴다.
+ const before=Math.min(canvasH-10-CARD_H, 840+GAP+CARD_H);
+ const row2=Math.max(before, canvasH-safeBottom-CARD_H), row1=row2-GAP-CARD_H;
  return [[62,row1],[W-62,row1],[62,row2],[W-62,row2]].map(([x,y])=>({x,y}));
 }
 // 연속 처치 뱃지의 단계. 테마 하늘색이 밝은 하늘부터 거의 검정까지 바뀌는데 예전의 흰 반투명
@@ -101,7 +109,7 @@ export function createHudMethods({W,H,BASE_LINE,MISSIONS,BAND,CANVAS_H,SLOT_RECT
   this._slotAlpha=this.slotUi[0].y<840?.8:1;
   // 네 칸은 저마다 '탭해서 사용'이라고 적혀 있으니, 안내는 칸 말고 빈 화면을 눌러도 된다는 것만
   // 알려 주면 된다. 윗줄 칸보다 위에 둬서 주인공 얼굴을 가리지 않게 한다.
-  this.hint=this.add.text(W/2,this.slotUi[0].y-22,t('빈 화면을 탭해도 물폭탄!'),{fontSize:'13px',fontStyle:'bold',color:INK,backgroundColor:'#f4fffcdd',padding:{x:12,y:6}}).setOrigin(.5).setDepth(16);
+  this.hint=this.add.text(W/2,Math.min(this.slotUi[0].y,840)-22,t('빈 화면을 탭해도 물폭탄!'),{fontSize:'13px',fontStyle:'bold',color:INK,backgroundColor:'#f4fffcdd',padding:{x:12,y:6}}).setOrigin(.5).setDepth(16);
   this.time.delayedCall(6000,()=>{if(!this.hint)return;this.tweens.add({targets:this.hint,alpha:0,duration:500,onComplete:()=>{this.hint?.destroy();this.hint=null}})});
   this.warnText=this.add.text(W/2,BASE_LINE-46,t('기지가 위험해요!'),{fontSize:'23px',fontStyle:'bold',color:'#b65369',stroke:'#fff',strokeThickness:4}).setOrigin(.5).setDepth(15).setVisible(false);
   const slotParts=this.slotUi.flatMap(s=>[s.btn,s.icon,s.cool,s.name,s.up]);
@@ -114,13 +122,27 @@ export function createHudMethods({W,H,BASE_LINE,MISSIONS,BAND,CANVAS_H,SLOT_RECT
   this.bandFill=this.add.rectangle(W/2,BAND/2,W,BAND,0xa9e8f3).setDepth(-1).setVisible(BAND>0);
   const padH=CANVAS_H-BAND-H;
   this.padFill=this.add.rectangle(W/2,BAND+H+padH/2,W,padH,0x577a45).setDepth(-1).setVisible(padH>0);
+  // 플레이 중에는 아래 여백이 바닥의 연장으로 보여야 한다. 민무늬 띠로 두면 경계선이 생겨
+  // '비워 둔 광고 자리' 처럼 보인다. 플레이 영역 바닥과 똑같이 깔아 준다 — 맨 아래는 vgrad 가
+  // 검정 30% 로 어둡게 덮고(makeTexFx), 그 위에 타일 줄눈(floorTiles, btile 12%)이 흐른다.
+  // 줄눈은 floorTiles(위끝 BASE_LINE-60)와 이어지도록 세로 위치를 맞추고, 가로 흐름은 update 가 맞춘다.
+  // 타이틀·상점 같은 화면에서는 여백이 화면 배경색으로 바뀌므로 숨긴다(main.js syncHud).
+  this.padShade=this.padTiles=null;
+  if(padH>0){
+   this.padShade=this.add.rectangle(W/2,BAND+H+padH/2,W,padH,0x000000,.3).setDepth(-.9).setVisible(false);
+   this.padTiles=this.add.tileSprite(W/2,BAND+H+padH/2,W,padH,'btile').setDepth(-.8).setAlpha(.12).setVisible(false);
+   this.padTiles.tilePositionY=(H-(BASE_LINE-60))%64;
+  }
+  // 장면을 다시 시작하면 띠·여백이 기본색으로 새로 만들어지는데, 인스턴스에 남은 _frameColor 가
+  // 같은 값이면 syncHud 가 색을 다시 안 칠한다(결과 화면 → 처음 화면에서 띠가 하늘색·초록으로 남았다).
+  this._frameColor=undefined;
   // HUD has its own fixed camera, so combat zoom / shake never clips its controls.
   const camera=this.hudCamera=this.cameras.add(0,0,W,CANVAS_H).setName('fixed-hud');
   const mask=o=>{o.cameraFilter|=camera.id};
   for(const o of this.children.list)mask(o);
   this.events.on('addedtoscene',mask);
   this.events.once('shutdown',()=>this.events.off('addedtoscene',mask));
-  for(const o of [...this.hudItems,this.bandFill,this.padFill])pin(this,o);
+  for(const o of [...this.hudItems,this.bandFill,this.padFill,this.padShade,this.padTiles])pin(this,o);
   this.updateHud();this.updateActionHud();
  },
  buildWeaponHud(){
