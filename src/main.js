@@ -35,6 +35,12 @@ const ADMOB_TEST_INTER_ID = 'ca-app-pub-3940256099942544/1033173712';
 // 1~5회 노출이 전부라 리워드 한 번의 1/7쯤밖에 못 벌면서, 연타하는 손가락 옆에 광고를 두게 된다.
 const ADMOB_BANNER_ID = 'ca-app-pub-9017259597860535/3698103162';
 const ADMOB_TEST_BANNER_ID = 'ca-app-pub-3940256099942544/6300978111';
+// iOS 는 AdMob 에서 앱·광고단위가 따로다(2026-12-06 생성, 앱 ID 는 ios/App/App/Info.plist 의
+// GADApplicationIdentifier). OTA 로 같은 번들이 두 플랫폼에 나가므로 빌드가 아니라 실행 때 고른다.
+// 테스트 ID 도 플랫폼별로 다르다 — test 쪽은 구글이 공개한 iOS 샘플 유닛.
+const ADMOB_IOS_IDS = { banner: 'ca-app-pub-9017259597860535/9150439461', inter: 'ca-app-pub-9017259597860535/3755797502', reward: 'ca-app-pub-9017259597860535/5211194454' };
+const ADMOB_IOS_TEST_IDS = { banner: 'ca-app-pub-3940256099942544/2934735716', inter: 'ca-app-pub-3940256099942544/4411468910', reward: 'ca-app-pub-3940256099942544/1712485313' };
+const IS_IOS = Capacitor.getPlatform() === 'ios';
 // 제스처 바(홈 인디케이터) 높이. index.html 의 viewport-fit=cover 가 있어야 값이 잡힌다.
 // 이걸 배너의 margin 으로 넘기지 않으면 배너가 제스처 바와 겹친다.
 const bottomInset = () => { try { const p = document.createElement('div'); p.style.cssText = 'position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none'; document.body.appendChild(p); const h = Math.round(p.getBoundingClientRect().height); p.remove(); return h; } catch { return 0; } };
@@ -43,9 +49,11 @@ const bottomInset = () => { try { const p = document.createElement('div'); p.sty
 // 광고 코드는 네이티브에서만 도는데, 이게 있어야 개발 서버에서 실제 화면(버튼·부활·결과)에 물려 볼 수 있다.
 const ADS = globalThis.__ADS_FOR_TEST__ || ((ADS_ENABLED && Capacitor.isNativePlatform()) ? createAds({
   AdMob, testing: USE_TEST_ADS,
-  ids: USE_TEST_ADS
-    ? { banner: ADMOB_TEST_BANNER_ID, inter: ADMOB_TEST_INTER_ID, reward: ADMOB_TEST_REWARD_ID }
-    : { banner: ADMOB_BANNER_ID, inter: ADMOB_INTER_ID, reward: ADMOB_REWARD_ID },
+  ids: IS_IOS
+    ? (USE_TEST_ADS ? ADMOB_IOS_TEST_IDS : ADMOB_IOS_IDS)
+    : USE_TEST_ADS
+      ? { banner: ADMOB_TEST_BANNER_ID, inter: ADMOB_TEST_INTER_ID, reward: ADMOB_TEST_REWARD_ID }
+      : { banner: ADMOB_BANNER_ID, inter: ADMOB_INTER_ID, reward: ADMOB_REWARD_ID },
   events: {
     rewarded: RewardAdPluginEvents.Rewarded, rewardDismissed: RewardAdPluginEvents.Dismissed, rewardFailedToShow: RewardAdPluginEvents.FailedToShow,
     interDismissed: InterstitialAdPluginEvents.Dismissed, interFailedToShow: InterstitialAdPluginEvents.FailedToShow,
