@@ -5,7 +5,7 @@
 import http from 'node:http';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { findBrowser } from './browser-path.mjs';
 
@@ -13,8 +13,10 @@ const EDGE = findBrowser();
 // www/ 에 없는 파일(manifest 등)은 public/ 에서 찾는다. 없는 채로 두면 404 가 페이지 오류로 잡힌다.
 const ROOT = fileURLToPath(new URL('../www/', import.meta.url));
 const FALLBACK = fileURLToPath(new URL('../public/', import.meta.url));
-const OUT = fileURLToPath(new URL('../store-assets/', import.meta.url));
-const W = 540, H = 960;
+// App Store 용은 규격이 다르다. 기본 칸(1179x2556)은 393x852 뷰포트를 3배로 찍는다:
+//   SHOT_W=393 SHOT_H=852 SHOT_DPR=3 SHOT_OUT=store-assets/ios node scripts/shot-store.mjs ko
+const OUT = process.env.SHOT_OUT ? path.resolve(process.env.SHOT_OUT) + path.sep : fileURLToPath(new URL('../store-assets/', import.meta.url));
+const W = +process.env.SHOT_W || 540, H = +process.env.SHOT_H || 960, DPR = +process.env.SHOT_DPR || 1;
 // 게임이 세 언어를 지원하므로 스토어 스크린샷도 언어별로 찍는다. Play Console 은 등록정보
 // 언어마다 스크린샷을 따로 받는다 — 영어 등록정보에 한국어 화면을 올릴 이유가 없다.
 const LANGS = process.argv.slice(2).filter(a => !a.startsWith('--'));
@@ -129,7 +131,7 @@ await new Promise(r => server.listen(0, r));
 const port = server.address().port;
 const browser = await puppeteer.launch({ executablePath: EDGE, headless: true, args: ['--no-sandbox', '--disable-gpu'] });
 const page = await browser.newPage();
-await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
+await page.setViewport({ width: W, height: H, deviceScaleFactor: DPR });
 
 const pageErrors = [];
 page.on('pageerror', e => pageErrors.push(e.message));
@@ -140,7 +142,7 @@ await page.evaluateOnNewDocument(`window.__midRun = ${midRun.toString()}; window
 
 for (const lang of SHOOT) {
 // 저장값에 언어를 심어 두면 게임이 그 언어로 뜬다. 언어마다 폴더를 나눈다.
-const dir = new URL(`../store-assets/${lang}/`, import.meta.url);
+const dir = pathToFileURL(path.join(OUT, lang) + path.sep);
 await mkdir(dir, { recursive: true });
 await page.evaluateOnNewDocument(save => {
   const today = new Date().toLocaleDateString('sv-SE');
