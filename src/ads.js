@@ -41,6 +41,7 @@ export const NO_ADS = {
  */
 export function createAds({
   AdMob, events, ids, testing = true, banner = () => ({}), now = Date.now,
+  att = false,        // iOS 에서만 true — 초기화 전에 추적 동의(ATT)를 묻는다
   graceMs = 300,      // 닫힘 신호가 보상 신호보다 먼저 올 때를 대비해 잠깐 기다리는 시간
   lostAfterMs = 3000, // 광고를 띄운 지 이만큼 지나 게임이 터치를 받으면 닫힘 신호를 놓친 것으로 본다
   loadWaitMs = 6000,  // 누른 뒤에 광고를 받아야 할 때 기다려 주는 최대 시간
@@ -57,6 +58,14 @@ export function createAds({
 
   function init() {
     return (st.initing ||= (async () => {
+      // iOS: 초기화 전에 추적 동의(ATT)를 한 번 묻는다. 거절해도 광고는 나온다(맞춤 광고만 빠진다).
+      // Info.plist 의 NSUserTrackingUsageDescription 이 있어야 창이 뜬다.
+      if (att) {
+        try {
+          const { status } = await AdMob.trackingAuthorizationStatus();
+          if (status === 'notDetermined') await AdMob.requestTrackingAuthorization();
+        } catch { /* 플러그인이 못 물어봐도 광고 초기화는 계속한다 */ }
+      }
       try { await AdMob.initialize({ initializeForTesting: testing }); st.ready = true; }
       catch { st.ready = false; }
       if (st.ready) preloadReward();
