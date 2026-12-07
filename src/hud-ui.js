@@ -25,8 +25,8 @@ function actionCard(g,x,y,ready,color,alpha,up){
  * 영역 아래로 남는 빈 공간을 쓴다. 그 공간이 없는 16:9·태블릿(CANVAS_H=960)에서는 두 줄이
  * 통째로 위로 밀려 올라와, 잘려 안 보이는 칸이 생기지 않는다.
  * 반환값은 main.js 의 탭 판정이 그대로 쓰므로, 그림과 입력이 따로 놀 수 없다.
- * usableH 는 캔버스 높이에서 하단 배너 자리(BANNER_RESERVE)를 뺀 값이다 — 광고가 없으면 캔버스
- * 높이 그대로다. 아랫줄이 배너 위에서 멈추므로 칸을 누르다 광고를 누르는 일이 없다.
+ * usableH 는 칸이 쓸 수 있는 높이다. 지금은 캔버스 높이 그대로 넘긴다. 플레이 중에 하단 배너를
+ * 띄우게 되면 배너 높이를 빼서 넘겨야 아랫줄이 배너 위에서 멈춘다.
  */
 export function slotRects(W,usableH){
  const GAP=8, row2=Math.min(usableH-10-CARD_H, 840+GAP+CARD_H), row1=Math.min(840, row2-GAP-CARD_H);

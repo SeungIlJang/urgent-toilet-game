@@ -30,16 +30,19 @@ function screen(s,depth){const c=s.add.container(0,0).setDepth(depth);background
 function close(s,key){s[key]?.destroy();s[key]=null;}
 function modal(s,key,title,subtitle){
   close(s,key);const c=s[key]=screen(s,50);
+  // 결과 화면에서 여는 창(나의 기록)은 배너가 떠 있는 채로 열린다. 16:9 화면에서는 배너 윗변이
+  // 아래 '닫기' 버튼에 닿으므로, 창이 열려 있는 동안은 배너를 내렸다가 닫을 때 다시 올린다.
+  s.hideBannerAd();
   text(s,c,270,66,title,32);text(s,c,270,111,subtitle,15,C.muted);
-  button(s,c,270,846,444,58,t('닫기'),C.blue,()=>{close(s,key);if(s.state==='ready')s.showStart()});return c;
+  button(s,c,270,846,444,58,t('닫기'),C.blue,()=>{close(s,key);if(s.state==='ready')s.showStart();else if(s.state==='over')s.showBannerAd()});return c;
 }
 function art(s,c,tex,x,y,w,h,tint){const a=s.add.image(x,y,tex).setDisplaySize(w,h);if(tint)a.setTint(tint);c.add(a);return a;}
 
 export function createScreenMethods(E){
- const {LOOKS,WEAPONS,MISSIONS,UPGRADES,RARITY,JOBS1,JOBS2,WEP_MAX,APP_VERSION,upgCost,wepUpCost,gemPayout,save,SAVE_KEY}=E;
+ const {LOOKS,WEAPONS,MISSIONS,UPGRADES,RARITY,JOBS1,JOBS2,WEP_MAX,APP_VERSION,upgCost,wepUpCost,gemPayout,save,SAVE_KEY,AD_GEM_REWARD,AD_COIN_BOOST}=E;
  return {
   showStart(){
-    // 첫 화면에는 배너를 띄우지 않는다. 플레이 중(beginPlay)과 게임오버에서만 띄운다.
+    // 첫 화면에는 배너를 띄우지 않는다. 배너는 결과(게임오버) 화면에서만 띄운다.
     this.setHudVisible(false);this.hideBannerAd();close(this,'overlay');const ci=this.dailyCheckIn();
     const c=this.overlay=screen(this,20);
     text(this,c,120,43,t('말랑뽀짝 디펜스'),13,C.muted,{letterSpacing:2});
@@ -74,6 +77,26 @@ export function createScreenMethods(E){
     button(this,c,176,844,272,44,ci.reward?t('🎁 출석 +{n}💎 · 오늘의 미션',{n:ci.reward}):t('✓ 출석 완료 · 오늘의 미션'),0xffffff,()=>this.showMissions(),14);
     button(this,c,421,844,158,44,t('⚙ 설정'),0xffffff,()=>this.showSettings(),16);
     text(this,c,270,900,t('v{v}  ·  오늘도 뽀송한 하루!',{v:APP_VERSION}),12,C.muted);
+    if(this.attendPopupDue())this.showAttendOffer();
+  },
+  /* 출석 보상 2배. 하루에 한 번, 그날 첫 화면에서 스스로 뜬다 — 앱을 막 켠 한가한 순간이라
+     광고를 볼지 말지 고르기 가장 편한 때다. 닫아도 그날은 '오늘의 미션' 에서 받을 수 있다. */
+  showAttendOffer(){
+    const n=this.attendBonus();if(!n)return;
+    close(this,'attendOverlay');this.markAttendPopupSeen();
+    const c=this.attendOverlay=this.add.container(0,0).setDepth(70);
+    const shut=()=>close(this,'attendOverlay');
+    const back=this.add.rectangle(270,480,540,960,0xffffff,.001).setInteractive();c.add(back);
+    back.on('pointerdown',e=>{this._uiTap=true;e.event?.stopPropagation?.();shut()});
+    card(this,c,270,440,400,340);
+    text(this,c,270,312,'🎁 '+t('오늘의 출석 보상'),24);
+    text(this,c,270,376,`💎 +${n}`,44,'#309b90',{fontStyle:'900'});
+    text(this,c,270,430,t('출석 {n}일째 · 내일도 만나요!',{n:this.settings.attendStreak||1}),15,C.muted);
+    button(this,c,270,496,340,62,t('🎬 광고 보고 한 번 더 받기 · +{n}💎',{n}),C.gold,btn=>{
+      if(!this.attendBonus())return;btn.setText(t('광고 재생 중…'));
+      this.showAd(()=>{this.grantAttendBonus();shut();if(this.state==='ready')this.showStart()},()=>btn.setText(t('광고 취소됨 · 다시 시도')));
+    },16);
+    button(this,c,270,566,340,46,t('닫기'),C.blue,shut,16);
   },
   /* 언어 고르기. 예전에는 누를 때마다 ko → en → ja 로 돌았는데, 지금 무엇이 켜져 있고 어떤
      선택지가 있는지가 안 보였다. 원하는 언어를 두 번 세 번 눌러 맞춰야 하는 것도 어색하다.
@@ -120,7 +143,14 @@ export function createScreenMethods(E){
       card(this,c,270,y+42,396,14,0xe8f3f0,0xe8f3f0,7);
       const width=396*(done?1:value/m.target);if(width>0){const g=this.add.graphics();g.fillStyle(C.mint);g.fillRoundedRect(72,y+35,Math.max(14,width),14,7);c.add(g)}
       text(this,c,450,y+4,done?t('완료'):`${value}/${m.target}`,13,C.muted);
-    });text(this,c,270,742,t('출석 {n}일째 · 내일도 만나요!',{n:this.settings.attendStreak||1}),15,C.muted);
+    });
+    // 오늘 출석 보상을 광고로 한 번 더 받을 수 있으면 버튼을 둔다(받고 나면 사라진다).
+    const bonus=this.attendBonus();
+    text(this,c,270,bonus?702:742,t('출석 {n}일째 · 내일도 만나요!',{n:this.settings.attendStreak||1}),15,C.muted);
+    if(bonus)button(this,c,270,762,444,52,t('🎬 광고 보고 한 번 더 받기 · +{n}💎',{n:bonus}),C.gold,btn=>{
+      if(!this.attendBonus())return;btn.setText(t('광고 재생 중…'));
+      this.showAd(()=>{this.grantAttendBonus();if(this.resetOverlay)this.showMissions()},()=>btn.setText(t('광고 취소됨 · 다시 시도')));
+    },16);
   },
   confirmReset(){
     close(this,'resetOverlay');const c=this.resetOverlay=screen(this,55);
@@ -192,9 +222,17 @@ export function createScreenMethods(E){
     card(this,c,270,520,422,56,C.gold,0xffffff,20);text(this,c,270,520,t('💎 +{g}개  ·  보유 {total}개',{g:gems,total:this.settings.gems}),21);
     const unlock=newly.length?t('새 수비대 해금: {list}',{list:newly.map(n=>t(n)).join(' · ')}):t('모은 보석으로 다음 출전을 준비해요.');
     text(this,c,270,594,unlock,15,C.muted,{wordWrap:{width:460}});
-    button(this,c,270,663,460,76,t('▶  다시 지키러 가기'),C.mint,()=>{this._interCount=(this._interCount||0)+1;if(this._interCount%3===0)this.showInterstitial();this.startGame()},25);
+    // 새 판을 여는 버튼 둘. 왼쪽은 그냥 시작(전면광고 차례면 광고가 닫힌 뒤에 시작 — retryRun),
+    // 오른쪽은 광고를 보고 그 판 코인을 더 받으며 시작한다. 리워드를 본 판에는 전면광고가 없다.
+    button(this,c,184,663,288,76,t('▶  다시 지키러 가기'),C.mint,()=>this.retryRun(),22);
+    const boostLabel=t('🎬 광고 보고\n🪙 {x}배로 시작',{x:AD_COIN_BOOST});
+    button(this,c,418,663,164,76,boostLabel,C.gold,btn=>{
+      btn.setText(t('광고 재생 중…'));
+      // 광고를 봤으면 배수는 다음 판에 반드시 준다. 그 사이 화면이 바뀌었으면 시작만 건너뛴다.
+      this.showAd(()=>{this._nextCoinBoost=true;if(this.state==='over')this.startGame()},()=>btn.setText(boostLabel));
+    },14);
     let used=false;button(this,c,270,748,460,58,t('🎬 광고 보고 보석 2배 · +{g}💎',{g:gems}),C.gold,btn=>{
-      if(used)return;used=true;btn.setText(t('광고 재생 중…'));this.showAd(()=>{this.settings.gems=(+this.settings.gems||0)+gems;save(this.settings);this.sound.coin();btn.setText(t('✓ 보석 받았어요! 보유 {n}개',{n:this.settings.gems}))},()=>{used=false;t.setText(t('광고 취소됨 · 다시 시도'))});
+      if(used)return;used=true;btn.setText(t('광고 재생 중…'));this.showAd(()=>{this.settings.gems=(+this.settings.gems||0)+gems;save(this.settings);this.sound.coin();btn.setText(t('✓ 보석 받았어요! 보유 {n}개',{n:this.settings.gems}))},()=>{used=false;btn.setText(t('광고 취소됨 · 다시 시도'))});
     },18);
     button(this,c,150,824,220,54,t('처음 화면'),C.blue,()=>this.scene.restart({autoStart:false}),18);
     button(this,c,390,824,220,54,t('🏆 나의 기록'),C.lilac,()=>this.showLeaderboard(),18);
@@ -210,7 +248,13 @@ export function createScreenMethods(E){
       button(this,c,435,y,116,58,maxed?'MAX':`${cost}💎`,maxed||!afford?0xeaf0ee:C.gold,()=>{
         if(maxed||this.settings.gems<cost)return;this.settings.gems-=cost;this.upg[u.id]++;this.settings.upgrades[u.id]=this.upg[u.id];save(this.settings);this.sound.coin();this.applyUpgrades();this.showShop();
       },19);
-    });text(this,c,270,773,t('한 번 강화하면 다음 판에도 계속 유지돼요.'),15,C.muted);
+    });text(this,c,270,741,t('한 번 강화하면 다음 판에도 계속 유지돼요.'),13,C.muted);
+    // 보석이 모자란 걸 깨닫는 바로 이 화면에서 광고로 조금 받을 수 있게 한다. 하루 횟수 제한이 있다.
+    const left=this.adGemsLeft();
+    button(this,c,270,783,444,48,left?t('🎬 광고 보고 💎 +{g} · 오늘 {n}번 남음',{g:AD_GEM_REWARD,n:left}):t('오늘의 광고 보석은 다 받았어요 · 내일 또 만나요'),left?C.gold:0xeaf0ee,btn=>{
+      if(!this.adGemsLeft())return;btn.setText(t('광고 재생 중…'));
+      this.showAd(()=>{this.grantAdGems();if(this.shopOverlay)this.showShop()},()=>btn.setText(t('광고 취소됨 · 다시 시도')));
+    },15);
   },
   showCharacters(){
     const c=modal(this,'charOverlay',t('오늘 함께할 수비대'),t('보유 💎 {n}개 · 스킨마다 작은 특기가 있어요',{n:this.settings.gems}));

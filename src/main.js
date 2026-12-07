@@ -4,7 +4,8 @@ import { SoundKit } from './sound-kit.js';
 import { createScreenMethods } from './ui-screens.js';
 import { createHudMethods, HUD_BOTTOM, slotRects, CARD_W, CARD_H, UP_W, UP_H, UP_DY } from './hud-ui.js';
 import { Capacitor } from '@capacitor/core';
-import { AdMob, RewardAdPluginEvents, BannerAdPosition, BannerAdSize } from '@capacitor-community/admob';
+import { AdMob, RewardAdPluginEvents, InterstitialAdPluginEvents, BannerAdPosition, BannerAdSize } from '@capacitor-community/admob';
+import { createAds, NO_ADS } from './ads.js';
 import './style.css';
 import { waveSpawnCount, waveSpawnGap, enemyHpMul, enemySpeedMul, bossKind, eliteChance, clearHealPct, ELITE_KINDS, ELITE_HP_MUL, ELITE_SPEED_MUL, ELITE_DMG_MUL, SPAWN_TOP, RUSH_FROM, RUSH_MUL,
   DOUBLE_FROM, DOUBLE_PCT, TRIPLE_FROM, TRIPLE_PCT } from './balance.js';
@@ -18,10 +19,10 @@ const USE_TEST_ADS = import.meta.env.VITE_REAL_ADS !== '1';
 const AD_MODE = USE_TEST_ADS ? 'ad-mode:test' : 'ad-mode:real';
 if (typeof window !== 'undefined') window.__AD_MODE__ = AD_MODE;
 // 광고 스위치. 2026-11-03 ~ 12-02 AdMob 계정 정지 기간에는 false 로 끊어 뒀다가 12-04 에 되살렸다.
-// false 로 두면 initAdMob 이 admobReady=false 만 남기고 끝나서 배너·전면·리워드가 전부 AdMob 을
-// 타지 않고, 리워드는 showAdFallback 이 받아 보상이 그대로 지급된다(=광고 없이 보상만 나간다).
-// 상수라 번들러가 initAdMob 본문을 통째로 지운다 — 껐는지 켰는지는 빌드 산출물에
-// 'initializeForTesting' 이 있는지로 확인할 수 있다.
+// false 로 두면 아래 ADS 가 NO_ADS 가 되어 배너·전면·리워드가 전부 AdMob 을 타지 않고,
+// 리워드는 showAdFallback 이 받아 보상이 그대로 지급된다(=광고 없이 보상만 나간다).
+// 상수라 번들러가 createAds(src/ads.js)를 통째로 지운다 — 껐는지 켰는지는 빌드 산출물에
+// 'initializeForTesting' 이 있는지로 확인할 수 있다(켜짐 1회 · 꺼짐 0회).
 // 끄고 켜는 건 OTA 로만 반영된다. 앱이 games/toilet.html 을 우선 로드하므로 AAB 만 올려선 안 바뀐다.
 // ⚠️ 무효 트래픽으로 정지됐던 계정이다. 추가 위반이면 영구 정지라 직접 광고를 누르지 말 것.
 const ADS_ENABLED = true;
@@ -30,10 +31,32 @@ const ADMOB_TEST_REWARD_ID = 'ca-app-pub-3940256099942544/5224354917';
 // 전면광고(게임오버 다시도전 3회당 1번).
 const ADMOB_INTER_ID = 'ca-app-pub-9017259597860535/6246963624';
 const ADMOB_TEST_INTER_ID = 'ca-app-pub-3940256099942544/1033173712';
-// 하단 배너. 플레이 중과 게임오버 화면에서 띄우고, 첫 화면(타이틀)에서는 내린다.
-// 플레이 중에 띄우는 대신 캔버스 아래를 BANNER_RESERVE 만큼 비워 조작 버튼을 피한다.
+// 하단 배너. 결과(게임오버) 화면에서만 띄운다. 플레이 중에는 띄우지 않는다 — 한 판(약 3분)에
+// 1~5회 노출이 전부라 리워드 한 번의 1/7쯤밖에 못 벌면서, 연타하는 손가락 옆에 광고를 두게 된다.
 const ADMOB_BANNER_ID = 'ca-app-pub-9017259597860535/3698103162';
 const ADMOB_TEST_BANNER_ID = 'ca-app-pub-3940256099942544/6300978111';
+// 제스처 바(홈 인디케이터) 높이. index.html 의 viewport-fit=cover 가 있어야 값이 잡힌다.
+// 이걸 배너의 margin 으로 넘기지 않으면 배너가 제스처 바와 겹친다.
+const bottomInset = () => { try { const p = document.createElement('div'); p.style.cssText = 'position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none'; document.body.appendChild(p); const h = Math.round(p.getBoundingClientRect().height); p.remove(); return h; } catch { return 0; } };
+// 광고 연결부. 흐름과 그 이유는 src/ads.js 머리말에, 검사는 scripts/verify-ads.mjs 에 있다.
+// __ADS_FOR_TEST__: scripts/ads-harness.html 이 가짜 플러그인을 물린 연결부를 미리 걸어 두는 자리다.
+// 광고 코드는 네이티브에서만 도는데, 이게 있어야 개발 서버에서 실제 화면(버튼·부활·결과)에 물려 볼 수 있다.
+const ADS = globalThis.__ADS_FOR_TEST__ || ((ADS_ENABLED && Capacitor.isNativePlatform()) ? createAds({
+  AdMob, testing: USE_TEST_ADS,
+  ids: USE_TEST_ADS
+    ? { banner: ADMOB_TEST_BANNER_ID, inter: ADMOB_TEST_INTER_ID, reward: ADMOB_TEST_REWARD_ID }
+    : { banner: ADMOB_BANNER_ID, inter: ADMOB_INTER_ID, reward: ADMOB_REWARD_ID },
+  events: {
+    rewarded: RewardAdPluginEvents.Rewarded, rewardDismissed: RewardAdPluginEvents.Dismissed, rewardFailedToShow: RewardAdPluginEvents.FailedToShow,
+    interDismissed: InterstitialAdPluginEvents.Dismissed, interFailedToShow: InterstitialAdPluginEvents.FailedToShow,
+  },
+  banner: () => ({ adSize: BannerAdSize.ADAPTIVE_BANNER, position: BannerAdPosition.BOTTOM_CENTER, margin: bottomInset() }),
+}) : NO_ADS);
+// 광고 보상 수치. 화면 문구가 이 값을 끼워 넣으므로 여기만 바꾸면 된다.
+const AD_GEM_REWARD = 20, AD_GEM_DAILY = 3; // 상점 '광고 보고 💎' — 하루 3번. W10 한 판이 35💎, 첫 강화가 11💎이다
+const AD_COIN_BOOST = 1.5;                  // 결과 화면 '광고 보고 코인 1.5배로 시작' — 그 판 동안만
+/** 출석 보상(💎). 연속 출석 7일까지 오른다. 광고로 한 번 더 받는 양도 같다. */
+const attendReward = streak => 15 + Math.min(streak || 1, 7) * 5;
 import { RunDiagnostics } from './run-diagnostics.js';
 
 // Never register a service worker. In an APK, purge leftovers from older builds.
@@ -56,22 +79,11 @@ const SCREEN_RATIO = (globalThis.innerHeight || H) / (globalThis.innerWidth || W
 const CANVAS_H = Math.round(Math.min(Math.max(W * SCREEN_RATIO, H), 1280));
 // 남는 세로 공간의 55% 를 위(HUD)에, 나머지는 아래(제스처바)에 준다.
 const BAND = Math.round(Math.min((CANVAS_H - H) * 0.55, 240));
-/* 플레이 중에 하단 배너를 띄우므로, 배너가 덮는 만큼 캔버스 맨 아래를 비워 둔다. 아랫줄 아이템
-   칸은 화면 바닥에서 10px 위까지 내려와 있어서, 비워 두지 않으면 두 칸이 배너에 가려지고 그
-   칸을 누르면 광고가 눌린다 — 무효 트래픽으로 정지됐던 계정이라 그것만은 막아야 한다.
-   (@capacitor-community/admob 의 배너는 CoordinatorLayout 에 덧얹는 방식이라 웹뷰를 줄여 주지
-   않는다. BannerExecutor.java 확인.)
-   배너 높이는 dp 라 캔버스 좌표로 환산해야 한다. FIT 배율(화면 px / 캔버스 px)로 나누면 되고,
-   앵커드 적응형 배너는 폰 50~60dp·태블릿 90dp 라 넉넉한 쪽으로 잡고 8px 을 더 둔다.
-   광고가 없는 웹·개발 빌드에서는 0 이므로 예전 레이아웃이 그대로 유지된다. */
-const BANNER_RESERVE = (() => {
-  if (!(ADS_ENABLED && Capacitor.isNativePlatform())) return 0;
-  const vw = globalThis.innerWidth || W, vh = globalThis.innerHeight || CANVAS_H;
-  const fit = Math.min(vw / W, vh / CANVAS_H) || 1;
-  return Math.round((vw >= 600 ? 90 : 60) / fit) + 8;
-})();
 // 액션 칸 4개의 자리(캔버스 좌표). HUD 가 그리는 것과 탭 판정이 같은 값을 보게 한 벌만 만든다.
-const SLOT_RECTS = slotRects(W, CANVAS_H - BANNER_RESERVE);
+// 아랫줄은 화면 바닥에서 10px 위까지 내려온다 — 플레이 중에 하단 배너를 띄우면 그 칸이 가려지고
+// 누를 때 광고가 눌린다(배너는 웹뷰를 줄여 주지 않고 위에 덧얹힌다). 플레이 중 배너를 다시
+// 넣으려면 배너 높이만큼 이 높이에서 빼야 한다(2026-12-04 에 그렇게 했다가 12-07 에 배너째 뺐다).
+const SLOT_RECTS = slotRects(W, CANVAS_H);
 // 버전은 package.json 하나만 고치면 되도록 vite define(__APP_VERSION__)으로 주입한다.
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 const load = () => { try { return JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); } catch { return {}; } };
@@ -247,7 +259,12 @@ class GameScene extends Phaser.Scene {
     Object.assign(this,{state:'ready',score:0,coins:0,kills:0,bombsUsed:0,wave:0,baseHp:this.baseMax,toSpawn:0,spawnGap:900,lastSpawn:0,lastFire:0,bombReadyAt:0,slots:null,repairs:1,repairsBought:0,freezeUntil:0,streak:0,streakAt:0,_lastWarn:0,level:1,xp:0,xpNext:10,job:'',job2:'',_settled:false,_settleResult:null,revived:false,runDmg:1,runFire:1,runBolts:0,runPierce:0,runExplode:false,runBoltSize:0,runCoinMul:1,upsTaken:[],upCounts:{},rerolls:1});
     this.enemies=[];this.bolts=[];
     this.bestScore=+this.settings.bestScore||0;this.bestWave=+this.settings.bestWave||0;this.sound=new SoundKit(this.settings);this.events.once('shutdown',()=>this.sound.destroy());
+    // 장면이 다시 시작되면 화면 위 물체는 다 사라지지만 this 에 남은 참조는 그대로다 — 직접 비운다.
+    this.adBlocker=null;this.attendOverlay=null;
+    // 곧바로 새 판이 시작될 참이면 첫 화면은 보이지 않는다. 출석 팝업 같은 건 띄우지 말아야 한다.
+    this._autoStarting=!!data.autoStart;
     this.createWorld();this.createHero();this.createHud();this.createInput();this.showStart();this.initAdMob();
+    this._autoStarting=false;
     this.diagnostics=new RunDiagnostics();window.__URGENT_DIAGNOSTICS__=this.diagnostics.report;
     this.onRuntimeError=e=>this.diagnostics.error(e?.error||e?.reason||e);
     window.addEventListener('error',this.onRuntimeError);window.addEventListener('unhandledrejection',this.onRuntimeError);
@@ -416,7 +433,8 @@ class GameScene extends Phaser.Scene {
       this.padFill?.setFillStyle(frame??th.ground);
     }}
   rebuildArsenal(){const owned=this.settings.weaponsOwned||['basic'];let id=this.settings.weapon;if(!owned.includes(id))id=owned[0]||'basic';this.settings.weapon=id;const prev=(this.arsenal&&this.arsenal[0]&&this.arsenal[0].wp.id===id)?this.arsenal[0]:null,wp=WEAPONS.find(w=>w.id===id)||WEAPONS[0],lv=this.settings.weaponLevels[id]||0;this.arsenal=[{wp,lv,dmgMul:wp.dmg*(1+lv*0.10),bolts:wp.bolts+(id==='shotgun'?Math.floor(lv/3):0),pierce:wp.pierce+(id==='laser'?Math.floor(lv/2):0),miniR:72+(id==='grenade'?lv*10:0),fireFactor:wp.fire*((id==='basic'||id==='rapid')?(1-lv*0.04):1),lvlFireMul:prev?prev.lvlFireMul:1,lastFire:prev?prev.lastFire:0}];this.buildWeaponHud()}
-  createInput(){this.input.on('pointerdown',pt=>{const cx=pt.x,cy=pt.y,p={x:pt.x,y:pt.y-BAND};this.sound.unlock();if(this._uiTap){this._uiTap=false;return}if(this.overlayOpen())return;if(this.state==='ready'||this.state==='over')return;if(this.state!=='playing')return;if(p.y<HUD_BOTTOM+6)return;
+  // ADS.touch(): 게임이 터치를 받았다 = 전체 화면 광고가 떠 있지 않다. 닫힘 신호를 놓쳤을 때의 복구용(src/ads.js).
+  createInput(){this.input.on('pointerdown',pt=>{const cx=pt.x,cy=pt.y,p={x:pt.x,y:pt.y-BAND};ADS.touch();this.sound.unlock();if(this._uiTap){this._uiTap=false;return}if(this.overlayOpen())return;if(this.state==='ready'||this.state==='over')return;if(this.state!=='playing')return;if(p.y<HUD_BOTTOM+6)return;
     // 칸 아래쪽 강화 버튼을 눌렀으면 강화, 칸의 나머지를 눌렀으면 그 아이템을 쓴다.
     // 둘 다 아니면 누른 자리에 물폭탄을 던진다.
     const slot=this.slotAt(cx,cy);
@@ -425,8 +443,8 @@ class GameScene extends Phaser.Scene {
       else this.activateSlot(slot);
       return}
     this.throwBomb(p.x,Phaser.Math.Clamp(p.y,HUD_BOTTOM+6,BASE_LINE-20))});this.pauseButton.on('pointerdown',e=>{this._uiTap=true;e.event?.stopPropagation?.();this.state==='paused'?this.resumeGame():this.pauseGame()})}
-  overlayOpen(){return !!(this.shopOverlay||this.charOverlay||this.lbOverlay||this.weaponOverlay||this.pauseOverlay||this.jobOverlay||this.upOverlay||this.resetOverlay||this.langOverlay)}
-  addCoin(n){const amount=Math.max(1,Math.round(n*this.coinMult*(this.runCoinMul||1)));this.coins+=amount;return amount} // 🪙은 판 안에서만 쓰는 지갑이라 저장하지 않는다
+  overlayOpen(){return !!(this.shopOverlay||this.charOverlay||this.lbOverlay||this.weaponOverlay||this.pauseOverlay||this.jobOverlay||this.upOverlay||this.resetOverlay||this.langOverlay||this.attendOverlay||this.adBlocker)}
+  addCoin(n){const amount=Math.max(1,Math.round(n*this.coinMult*(this.runCoinMul||1)*(this.adCoinMul||1)));this.coins+=amount;return amount} // 🪙은 판 안에서만 쓰는 지갑이라 저장하지 않는다
   punch(s=1.04){if(this.reducedMotion)return;this.cameras.main.zoomTo(s,90,'Sine.easeInOut',true);this.time.delayedCall(120,()=>{if(this.state==='playing')this.cameras.main.zoomTo(1,110)})}
   gainXp(n){this.xp+=n;while(this.xp>=this.xpNext){this.xp-=this.xpNext;this.levelUp()}}
   // 5레벨마다 무료 리롤이 1회 쌓인다.
@@ -518,7 +536,11 @@ class GameScene extends Phaser.Scene {
     this.time.delayedCall(1150,()=>{if(this.state==='intermission')this.startWave()})}
   // ---------- flow ----------
   startGame(){if(this.state==='over')return this.scene.restart({autoStart:true});this.beginPlay()}
-  beginPlay(){this.setHudVisible(true);this.showBannerAd();this.shopOverlay?.destroy();this.shopOverlay=null;this.charOverlay?.destroy();this.charOverlay=null;this.lbOverlay?.destroy();this.lbOverlay=null;this.weaponOverlay?.destroy();this.weaponOverlay=null;this.overlay?.destroy();this.overlay=null;this.diagnostics.start();this.diagnosticTick||=this.time.addEvent({delay:100,loop:true,callback:()=>this.diagnostics.sample(this.wave,this.state==='playing'?'playing':this.state,false,this.score+this.kills*0.001+0.001)});this.settings.seenTutorial=true;this.persistSettings();this.pickSlots();this.startWave()}
+  beginPlay(){this.setHudVisible(true);this.hideBannerAd();this.attendOverlay?.destroy();this.attendOverlay=null;
+    // 판 길이(전면광고를 미룰지 판단)와 광고로 받은 코인 배수. 다음 리워드도 판 시작할 때 미리 받아 둔다.
+    this.runStartedAt=Date.now();this.adCoinMul=this._nextCoinBoost?AD_COIN_BOOST:1;this._nextCoinBoost=false;ADS.preloadReward();
+    if(this.adCoinMul>1)this.time.delayedCall(1700,()=>{if(this.state==='playing')this.banner(t('🪙 코인 {x}배 적용!',{x:AD_COIN_BOOST}),'#ffd166')});
+    this.shopOverlay?.destroy();this.shopOverlay=null;this.charOverlay?.destroy();this.charOverlay=null;this.lbOverlay?.destroy();this.lbOverlay=null;this.weaponOverlay?.destroy();this.weaponOverlay=null;this.overlay?.destroy();this.overlay=null;this.diagnostics.start();this.diagnosticTick||=this.time.addEvent({delay:100,loop:true,callback:()=>this.diagnostics.sample(this.wave,this.state==='playing'?'playing':this.state,false,this.score+this.kills*0.001+0.001)});this.settings.seenTutorial=true;this.persistSettings();this.pickSlots();this.startWave()}
   /* 네 칸을 채운다. 물폭탄은 반드시 한 칸 차지하고, 나머지 세 칸은 특수 아이템 4종 중 3종을
      뽑아 넣는다. 칸 순서까지 섞어서 어느 자리에 무엇이 오는지 판마다 달라진다. */
   pickSlots(){const picked=Phaser.Utils.Array.Shuffle(SPECIALS.slice()).slice(0,3);
@@ -584,41 +606,59 @@ class GameScene extends Phaser.Scene {
   // 최종 기록은 모달이 다시 적어주므로 HUD는 숨긴다.
   // 카운트다운 만료와 '그만할래요' 탭이 같은 프레임에 겹치면 declineRevive()가 두 번 돌아
   // 모달이 겹쳐 그려지고 랭킹에도 같은 기록이 두 번 올라갔다.
-  commitGameOver(){if(this.state==='over')return;this.state='over';this.setHudVisible(false);this.showBannerAd();this.clearBanners();for(const b of this.bolts)b.destroy();this.bolts=[];for(const e of this.enemies){e.bar?.destroy();e.barBg?.destroy()}this.showEnd()}
+  commitGameOver(){if(this.state==='over')return;this.state='over';this.setHudVisible(false);this.clearBanners();for(const b of this.bolts)b.destroy();this.bolts=[];for(const e of this.enemies){e.bar?.destroy();e.barBg?.destroy()}this.showEnd();this.showBannerAd()} // 배너는 결과 화면이 게임 화면을 덮은 뒤에
   declineRevive(){this.reviveTimer?.remove();this.reviveTimer=null;this.reviveOverlay?.destroy();this.reviveOverlay=null;this.commitGameOver()}
-  watchAdRevive(){if(this.state!=='dying')return;this.reviveTimer?.remove();this.reviveTimer=null;this.reviveOverlay?.destroy();this.reviveOverlay=null;this.showAd(()=>this.doRevive(),()=>{this.commitGameOver();this.banner(t('광고를 끝까지 봐야 부활돼요'),'#ffd24a',170)})}
-  async initAdMob(){this.admobReady=false;if(!ADS_ENABLED)return;try{if(Capacitor.isNativePlatform()){await AdMob.initialize({initializeForTesting:USE_TEST_ADS});this.admobReady=true;if(this.state!=='ready')this.showBannerAd()}}catch(e){this.admobReady=false}}
-  // 제스처 바(홈 인디케이터) 높이. index.html 의 viewport-fit=cover 가 있어야 값이 잡힌다.
-  // 이걸 margin 으로 넘기지 않으면 배너가 제스처 바와 겹친다.
-  bottomInset(){try{const p=document.createElement('div');p.style.cssText='position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none';document.body.appendChild(p);const h=Math.round(p.getBoundingClientRect().height);p.remove();return h}catch(e){return 0}}
-  /* 배너는 플레이 중과 게임오버 화면에서 띄우고 첫 화면에서는 내린다. 아랫줄 아이템 칸은
-     BANNER_RESERVE 만큼 위로 올라가 있어 배너에 가려지지 않는다.
-     ⚠️ 두 번째부터는 showBanner 가 아니라 resumeBanner 를 써야 한다. 플러그인의 hideBanner 는
-     배너 뷰를 GONE 으로 만들고, 그 뒤 showBanner 는 AdView 가 이미 있으면 광고만 다시
-     받고(updateExistingAdView) 끝나서 VISIBLE 로 되돌리지 않는다 — 게다가 그 경로는 call 을
-     resolve 하지 않아 await 가 영원히 안 풀린다. VISIBLE 로 돌리는 건 resumeBanner 뿐이다.
-     (node_modules/@capacitor-community/admob .../banner/BannerExecutor.java 확인) */
-  async showBannerAd(){if(!(this.admobReady&&Capacitor.isNativePlatform())||this.bannerShown)return;const adId=USE_TEST_ADS?ADMOB_TEST_BANNER_ID:ADMOB_BANNER_ID;if(!adId)return;this.bannerShown=true;try{if(this.bannerCreated){await AdMob.resumeBanner()}else{await AdMob.showBanner({adId,adSize:BannerAdSize.ADAPTIVE_BANNER,position:BannerAdPosition.BOTTOM_CENTER,margin:this.bottomInset()});this.bannerCreated=true}}catch(e){this.bannerShown=false}}
-  async hideBannerAd(){if(!this.bannerShown)return;this.bannerShown=false;try{await AdMob.hideBanner()}catch(e){}}
-  // 전면광고: 네이티브에서만, 실패 시 조용히 넘어감. 게임오버 "다시 도전" 3회당 1번.
-  async showInterstitial(){if(!(this.admobReady&&Capacitor.isNativePlatform()))return;const adId=USE_TEST_ADS?ADMOB_TEST_INTER_ID:ADMOB_INTER_ID;if(!adId)return;try{await AdMob.prepareInterstitial({adId});await AdMob.showInterstitial()}catch(e){}}
-  // Real AdMob rewarded ad on device; simulated overlay on web/dev or if the ad fails.
-  // onNoReward: 광고를 끝까지 보지 않았을 때의 처리. 호출한 쪽이 정한다.
-  // (예전에는 여기서 무조건 commitGameOver()를 불러서, 웨이브 사이 '코인 2배' 광고를 닫아도 게임이 끝났다.)
+  /* 부활 광고. 부활 화면은 광고 결과가 나올 때까지 그대로 둔다 — 예전에는 먼저 지웠는데, 광고를
+     중간에 닫으면 결과가 영영 돌아오지 않아(src/ads.js 머리말) 아무 UI 도 없는 화면에 갇혔다. */
+  watchAdRevive(){if(this.state!=='dying'||this.adBlocker)return;this.reviveTimer?.remove();this.reviveTimer=null;
+    const clear=()=>{this.reviveOverlay?.destroy();this.reviveOverlay=null};
+    this.showAd(()=>{clear();this.doRevive()},()=>{clear();this.commitGameOver();this.banner(t('광고를 끝까지 봐야 부활돼요'),'#ffd24a',170)})}
+  // 광고 초기화. 판마다 create() 가 부르지만 실제 초기화는 한 번뿐이다(ADS.init 이 같은 약속을 돌려준다).
+  initAdMob(){ADS.init().then(()=>{if(this.state==='over')this.showBannerAd()})}
+  // 배너는 결과(게임오버) 화면에서만 띄운다. 첫 화면과 플레이 중에는 내린다.
+  // 부르는 쪽이 아니라 여기서 화면 상태를 본다 — 나중에 누가 어디서 부르든 플레이 중에는 못 띄운다.
+  showBannerAd(){if(this.state==='over')ADS.showBanner()}
+  hideBannerAd(){ADS.hideBanner()}
+  /* 전체 화면 광고를 받거나 띄우는 동안 화면 입력을 막는다. 리워드는 미리 받아 두지만 못 받아 둔
+     때에는 누른 뒤 몇 초를 기다려야 하는데, 그 사이에 다른 버튼(예: 다시 지키러 가기)을 누르면
+     새 판 도중에 광고가 뜬다. label 을 주면 가운데에 안내를 띄운다. */
+  adBlock(on,label){
+    this.adBlocker?.destroy();this.adBlocker=null;if(!on)return;
+    const c=this.adBlocker=this.add.container(0,0).setDepth(80);
+    c.add(this.add.rectangle(W/2,H/2,W,H,0xffffff,.001).setInteractive());
+    if(label)c.add(this.add.text(W/2,H/2,label,{fontSize:'17px',fontStyle:'bold',color:'#264c57',backgroundColor:'#f4fffcf2',padding:{x:18,y:10}}).setOrigin(.5))}
+  /* 결과 화면의 '다시 지키러 가기'. 전면광고 차례면 광고가 '닫힌 뒤에' 새 판을 시작한다.
+     예전에는 누르는 순간 광고를 받기 시작하고 곧장 새 판을 열어서, 광고가 WAVE 1 도중에 화면을
+     덮었다 — 빈 화면 탭이 물폭탄인 게임이라 그때의 탭이 광고에 꽂혔다. */
+  async retryRun(){
+    if(this.adBlocker||this.state!=='over')return;
+    if(ADS.interstitialDue({runSeconds:((this.runEndedAt||0)-(this.runStartedAt||0))/1000,runsPlayed:this.runsPlayed()})){
+      this.adBlock(true);await ADS.showInterstitial();this.adBlock(false)}
+    if(this.state==='over')this.startGame()}
+  /* 리워드 광고. 광고가 닫힌 뒤에 결과에 따라 cb(끝까지 봄) 나 onNoReward(중간에 닫음)를 부른다.
+     띄울 광고가 없으면(웹·개발 빌드, 광고 없음) 예전처럼 3초짜리 대체 화면 뒤에 보상을 준다. */
   async showAd(cb,onNoReward){
-    if(this.admobReady&&Capacitor.isNativePlatform()){
-      let got=false,rl=null;
-      try{
-        rl=await AdMob.addListener(RewardAdPluginEvents.Rewarded,()=>{got=true});
-        const adId=USE_TEST_ADS?ADMOB_TEST_REWARD_ID:ADMOB_REWARD_ID;
-        await AdMob.prepareRewardVideoAd({adId});
-        await AdMob.showRewardVideoAd();
-        rl&&rl.remove&&rl.remove();
-        if(got){cb&&cb()}else if(onNoReward){onNoReward()}else{this.banner(t('광고를 끝까지 봐야 보상이 지급돼요'),'#ffd24a',170)}
-        return;
-      }catch(e){rl&&rl.remove&&rl.remove()/* fall back to simulated */}
-    }
+    if(this.adBlocker)return;
+    this.adBlock(true,t('광고 불러오는 중…'));
+    const r=await ADS.showRewarded();
+    this.adBlock(false);
+    if(r==='busy')return;
+    if(r==='rewarded'){cb&&cb();return}
+    if(r==='closed'){if(onNoReward)onNoReward();else this.banner(t('광고를 끝까지 봐야 보상이 지급돼요'),'#ffd24a',170);return}
     this.showAdFallback(cb)}
+  // ── 광고로 받는 보상 ──
+  // 지금까지 끝낸 판 수. 이 값을 기록하기 전부터 하던 사람은 저장된 기록 수(최대 10개)로 대신한다.
+  runsPlayed(){const s=this.settings;return s.runsPlayed??(Array.isArray(s.scores)?s.scores.length:0)}
+  // 상점 '광고 보고 💎': 하루 AD_GEM_DAILY 번. 날짜가 바뀌면 다시 찬다.
+  adGemsLeft(){const s=this.settings;return s.adGemDay===todayKey()?Math.max(0,AD_GEM_DAILY-(s.adGemCount|0)):AD_GEM_DAILY}
+  grantAdGems(){const s=this.settings,d=todayKey();if(s.adGemDay!==d){s.adGemDay=d;s.adGemCount=0}s.adGemCount=(s.adGemCount|0)+1;s.gems=(+s.gems||0)+AD_GEM_REWARD;save(s);this.sound.coin()}
+  // 출석 보상 2배: 오늘 출석했고 아직 한 번 더 받지 않았으면 받을 수 있는 양(💎), 아니면 0.
+  attendBonus(){const s=this.settings,d=todayKey();return s.lastAttend===d&&s.attendDoubled!==d?attendReward(s.attendStreak):0}
+  grantAttendBonus(){const n=this.attendBonus();if(!n)return 0;const s=this.settings;s.attendDoubled=todayKey();s.gems=(+s.gems||0)+n;save(s);this.sound.coin();return n}
+  // 출석 팝업은 하루에 한 번만 스스로 뜬다(한 판도 안 해 본 첫 실행에는 띄우지 않는다).
+  // 그 뒤에는 '오늘의 미션' 화면의 버튼으로 받는다.
+  attendPopupDue(){return !this._autoStarting&&this.state==='ready'&&this.runsPlayed()>0&&this.settings.attendPopupDay!==todayKey()&&this.attendBonus()>0}
+  markAttendPopupSeen(){this.settings.attendPopupDay=todayKey();save(this.settings)}
   showAdFallback(cb){const ov=this.adOverlay=this.add.container(0,0).setDepth(60);ov.add(this.add.rectangle(W/2,H/2,W,H,0x05060c,.96).setInteractive());ov.add(this.add.text(W/2,H/2-70,t('📺 광고'),{fontSize:'42px',fontStyle:'900',color:'#fff'}).setOrigin(.5));ov.add(this.add.text(W/2,H/2-16,t('광고 재생 중…'),{fontSize:'18px',color:'#bfe8ff'}).setOrigin(.5));let left=3;const c2=this.add.text(W/2,H/2+44,`${left}`,{fontSize:'28px',fontStyle:'900',color:'#ffe082'}).setOrigin(.5);ov.add(c2);this.adTimer=this.time.addEvent({delay:1000,repeat:3,callback:()=>{left--;c2.setText(left>0?`${left}`:'✓');if(left<=0){this.adTimer=null;this.adOverlay?.destroy();this.adOverlay=null;cb&&cb()}}})}
   doRevive(){this.revived=true;this.setHudVisible(true);this.baseHp=Math.max(1,Math.round(this.baseMax*0.5));for(const e of[...this.enemies]){e.bar?.destroy();e.barBg?.destroy();e.ring?.destroy();if(!this.reducedMotion)this.fx.emitParticleAt(e.x,e.y,6);e.destroy()}this.enemies=[];if(!this.reducedMotion)this.cameras.main.flash(320,120,255,180);this.sound.win?.();this.punch(1.06);this.banner(t('✨ 부활! WAVE 다시 시작'),'#59c2ff');this.toSpawn=0;this.wave--;this.startWave();this.lastFire=this.time.now;this.updateHud()}
   applyTheme(tier){const th=THEMES[Phaser.Math.Clamp(tier,0,THEMES.length-1)];if(!th)return;this.cameras.main.setBackgroundColor(th.sky);this.sky?.setFillStyle(th.sky);this.bandFill?.setFillStyle(th.sky);this.padFill?.setFillStyle(th.ground);this.groundBand?.setFillStyle(th.ground);this.groundEdge?.setFillStyle(th.edge)}
@@ -642,10 +682,14 @@ class GameScene extends Phaser.Scene {
       txt.setText(isOn()?onIcon:offIcon).setAlpha(isOn()?1:.5);c.setFillStyle(0xffffff,isOn()?.92:.45)});
     this.overlay.add(c);this.overlay.add(txt);return c}
   dailyCheckIn(){const today=todayKey(),s=this.settings;if(s.lastAttend===today)return{reward:0,streak:s.attendStreak||1};const y=new Date(Date.now()-864e5).toLocaleDateString('sv-SE');s.attendStreak=(s.lastAttend===y?(s.attendStreak||0)+1:1);s.lastAttend=today;// 출석 보상은 💎로 준다. 예전엔 코인이라 다음 죽음에 전부 날아가 의미가 없었다.
-    const reward=15+Math.min(s.attendStreak,7)*5;s.gems=(+s.gems||0)+reward;save(s);this.updateHud?.();return{reward,streak:s.attendStreak}}
+    const reward=attendReward(s.attendStreak);s.gems=(+s.gems||0)+reward;save(s);this.updateHud?.();return{reward,streak:s.attendStreak}}
   settleRun(){
     if(this._settled)return this._settleResult;
     this._settled=true;
+    // 지금까지 끝낸 판 수(전면광고의 '첫 3판 보호' 판단용). 이 값이 없던 기기는 저장된 기록 수
+    // (최대 10개)에서 이어 센다 — 이미 여러 판 한 사람을 새 플레이어로 잘못 넣지 않기 위해서다.
+    this.runEndedAt=Date.now();
+    this.settings.runsPlayed=this.runsPlayed()+1;
     const final=this.score,isBest=final>this.bestScore;
     this.bestScore=Math.max(this.bestScore,final);this.bestWave=Math.max(this.bestWave,this.wave);
     const entry={score:final,wave:this.wave,date:todayKey()};
@@ -686,6 +730,6 @@ class GameScene extends Phaser.Scene {
     this.updateHud()}
 }
 
-Object.assign(GameScene.prototype, createScreenMethods({LOOKS,WEAPONS,MISSIONS,UPGRADES,RARITY,JOBS1,JOBS2,WEP_MAX,APP_VERSION,upgCost,wepUpCost,gemPayout,save,SAVE_KEY}));
+Object.assign(GameScene.prototype, createScreenMethods({LOOKS,WEAPONS,MISSIONS,UPGRADES,RARITY,JOBS1,JOBS2,WEP_MAX,APP_VERSION,upgCost,wepUpCost,gemPayout,save,SAVE_KEY,AD_GEM_REWARD,AD_COIN_BOOST}));
 Object.assign(GameScene.prototype, createHudMethods({W,H,BASE_LINE,MISSIONS,BAND,CANVAS_H,SLOT_RECTS,ITEM_MAX,itemUpCost,repairBuyCost}));
 const __GAME=new Phaser.Game({type:Phaser.AUTO,parent:'game',width:W,height:CANVAS_H,backgroundColor:'#a9e8f3',disableVisibilityChange:true,render:{antialias:true,powerPreference:'low-power',batchSize:2048},fps:{target:60,min:30},scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH},scene:GameScene});if(typeof window!=='undefined')window.__game=__GAME;

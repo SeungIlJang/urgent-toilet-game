@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "preview": "vite preview --host 0.0.0.0",
-    "verify": "npm run verify:balance && npm run verify:runtime && npm run verify:i18n && npm run verify:release",
+    "verify": "npm run verify:balance && npm run verify:runtime && npm run verify:ads && npm run verify:i18n && npm run verify:release",
     "verify:balance": "node scripts/verify-balance.mjs",
     "verify:runtime": "node scripts/verify-runtime.mjs",
     "verify:release": "node scripts/verify-release.mjs",
@@ -20,7 +20,8 @@
     "deploy": "npm run build:release && node scripts/deploy-ota.mjs",
     "android:sync": "npm run build:release && npx cap sync android && npm run verify:native-assets",
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
-    "verify:i18n": "node scripts/i18n-scan.mjs --check"
+    "verify:i18n": "node scripts/i18n-scan.mjs --check",
+    "verify:ads": "node scripts/verify-ads.mjs"
   },
   "dependencies": {
     "@capacitor-community/admob": "^7.2.0",
