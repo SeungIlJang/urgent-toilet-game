@@ -48,7 +48,7 @@ const bottomInset = () => { try { const p = document.createElement('div'); p.sty
 // __ADS_FOR_TEST__: scripts/ads-harness.html 이 가짜 플러그인을 물린 연결부를 미리 걸어 두는 자리다.
 // 광고 코드는 네이티브에서만 도는데, 이게 있어야 개발 서버에서 실제 화면(버튼·부활·결과)에 물려 볼 수 있다.
 const ADS = globalThis.__ADS_FOR_TEST__ || ((ADS_ENABLED && Capacitor.isNativePlatform()) ? createAds({
-  AdMob, testing: USE_TEST_ADS,
+  AdMob, testing: USE_TEST_ADS, att: IS_IOS,
   ids: IS_IOS
     ? (USE_TEST_ADS ? ADMOB_IOS_TEST_IDS : ADMOB_IOS_IDS)
     : USE_TEST_ADS
